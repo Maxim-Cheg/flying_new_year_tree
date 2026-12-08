@@ -58,11 +58,13 @@ def __init__(
 | max_speed_kmh | float | км/ч | > 0 | — |
 | energy | float | условные единицы | 0 ... 100 | 100.0 |
 
+**Допустимые типы числовых параметров:** `int` и `float`. Значение типа `bool` вызывает `TypeError`.
+
 Исключения конструктора:
 - `ValueError` — если `name` пустой.
 - `ValueError` — если `height_m`, `branch_span_m` или `max_speed_kmh` ≤ 0.
 - `ValueError` — если `energy` вне диапазона 0...100.
-- `TypeError` — если передан неверный тип (например, `name=123`).
+- `TypeError` — если передан неверный тип (например, `name=123`, `height_m=True`).
 
 ### 3.3. Атрибуты
 
@@ -97,12 +99,18 @@ def move(self, distance_km: float, terrain: str) -> float:
 
 **Изменяет:** `position_km`, `energy`, `is_flying`.
 
+**Порядок проверок:**
+1. Проверяется `distance_km` (если ≤ 0 → `ValueError`).
+2. Проверяется `terrain` (если не из списка → `ValueError`).
+3. Проверяется запрет движения по земле (`terrain == "ground"` → `NewYearTreeCannotMove`).
+4. Проверяется достаточность энергии.
+
 **Исключения:**
 - `ValueError` — если `distance_km` ≤ 0.
 - `ValueError` — если `terrain` не из списка.
 - `NewYearTreeCannotMove` — если `terrain == "ground"`.
 - `NewYearTreeNoStrength` — если энергии недостаточно.
-- `TypeError` — если передан неверный тип (например, `distance_km="abc"`).
+- `TypeError` — если передан неверный тип (например, `distance_km="abc"`, `distance_km=True`).
 
 **Правила:**
 - В воздухе скорость = `max_speed_kmh`.
@@ -111,6 +119,7 @@ def move(self, distance_km: float, terrain: str) -> float:
 - Энергия тратится: `distance_km * 3` в воздухе, `distance_km * 2` на крыше.
 - `is_flying = True`, если `terrain == "air"`, иначе `False`.
 - **При любом исключении состояние (`position_km`, `energy`, `is_flying`) не меняется.**
+- После успешного `move` с `terrain="air"` `is_flying` остаётся `True`, даже если `energy` стала равна 0. Автоматического приземления при нулевой энергии не происходит.
 
 #### 3.4.2. can_overcome
 
@@ -174,6 +183,10 @@ def refuel(self, amount: float) -> None:
 **Исключения:**
 - `ValueError` — если `amount` ≤ 0.
 - `TypeError` — если передан неверный тип.
+
+**Правила:**
+- Заправка разрешена в любом состоянии, в том числе в полёте.
+- Заправка не меняет `position_km` и `is_flying`.
 
 #### 3.4.5. get_status
 
@@ -247,6 +260,7 @@ def get_status(self) -> dict:
 **And** елка в воздухе.  
 **When** пилот заправляется на 30 единиц.  
 **Then** энергия становится 72.  
+**And** елка остаётся в воздухе (`is_flying == True`).  
 **When** пилот летит ещё 10 км.  
 **Then** энергия снижается до 42.  
 **And** пройдено 30 км.  
@@ -301,10 +315,15 @@ def get_status(self) -> dict:
 ## 5. Граничные случаи
 
 - `move(0, "air")` → `ValueError`.
+- `move(0, "ground")` → `ValueError` (сначала проверяется дистанция).
 - `move(1, "ground")` → `NewYearTreeCannotMove`.
 - `refuel(1000)` при `energy = 50` → `energy == 100`, не больше.
-- `move(10, "air")` при `energy = 30` → `energy == 0`, `position_km == 10`.
-- `can_overcome("narrow_passage")` при `branch_span_m > 3` → `NewYearTreeTooWide`.
+- `move(10, "air")` при `energy = 30` → `energy == 0`, `position_km == 10`, `is_flying == True`.
+- `can_overcome("tree")` при `branch_span_m == 3` → `False`.
+- `can_overcome("narrow_passage")` при `branch_span_m == 3` → `True`.
+- `can_overcome("building")` при `height_m == 10` → `False`.
+- `calculate_energy(0, "air")` → `ValueError`.
+- `calculate_energy(-1, "roof")` → `ValueError`.
 
 ## 6. Исключения
 
@@ -331,6 +350,7 @@ CrazyVehicleError
 | Нехватка энергии | `NewYearTreeNoStrength` | `"not enough energy: required X, have Y"` |
 | Узкий проход | `NewYearTreeTooWide` | `"passage too narrow for branch span"` |
 | Передан неверный тип | `TypeError` | `move("abc", "air")` |
+| Передан `bool` вместо числа | `TypeError` | `move(True, "air")` |
 
 ## 7. Что вне рамок
 
@@ -351,29 +371,38 @@ CrazyVehicleError
 | Конструктор валидирует макс. скорость | 3.2 | `test_init_negative_max_speed_raises` |
 | Конструктор валидирует энергию | 3.2 | `test_init_invalid_energy_raises` |
 | Конструктор валидирует тип | 3.2 | `test_init_wrong_type_raises` |
+| Конструктор запрещает `bool` | 3.2 | `test_init_bool_raises` |
 | Полёт расходует энергию | 3.4.1 | `test_move_air_consumes_energy` |
 | Движение по крыше медленнее | 3.4.1 | `test_move_roof_speed_reduced` |
 | Земля запрещена | 3.4.1 | `test_move_ground_raises` |
 | Нехватка энергии | 3.4.1 | `test_move_insufficient_energy_raises` |
 | Неположительное расстояние | 3.4.1 | `test_move_invalid_distance_raises` |
 | Неизвестная среда | 3.4.1 | `test_move_invalid_terrain_raises` |
+| Порядок проверок: дистанция раньше земли | 3.4.1 | `test_move_zero_distance_ground_raises_value_error` |
 | Состояние не меняется при ошибке энергии | 3.4.1 | `test_move_insufficient_energy_state_unchanged` |
 | Состояние не меняется при движении по земле | 3.4.1 | `test_move_ground_state_unchanged` |
 | Ровное списание до нуля | 3.4.1 / 5 | `test_move_exact_zero_energy` |
 | Формула времени | 3.4.1 | `test_move_time_formula` |
+| `bool` запрещён в `move` | 3.4.1 | `test_move_bool_raises` |
 | Стена в полёте | 3.4.2 | `test_can_overcome_wall_flying` |
 | Дерево при размахе > 3 | 3.4.2 | `test_can_overcome_tree_wide_branches` |
+| Дерево при размахе ровно 3 | 3.4.2 / 5 | `test_can_overcome_tree_exact_boundary` |
 | Здание при высоте > 10 | 3.4.2 | `test_can_overcome_building_tall` |
+| Здание при высоте ровно 10 | 3.4.2 / 5 | `test_can_overcome_building_exact_boundary` |
 | Узкий проход при размахе > 3 | 3.4.2 | `test_can_overcome_narrow_passage_raises` |
+| Узкий проход при размахе ровно 3 | 3.4.2 / 5 | `test_can_overcome_narrow_passage_exact_boundary` |
 | Узкий проход при размахе ≤ 3 | 3.4.2 | `test_can_overcome_narrow_passage_ok` |
 | Неизвестное препятствие | 3.4.2 | `test_can_overcome_invalid_obstacle_raises` |
 | Расчёт энергии для воздуха | 3.4.3 | `test_calculate_energy_air` |
 | Расчёт энергии для крыши | 3.4.3 | `test_calculate_energy_roof` |
 | Расчёт энергии для земли — ошибка | 3.4.3 | `test_calculate_energy_ground_raises` |
+| Расчёт энергии при нулевой дистанции | 3.4.3 | `test_calculate_energy_zero_distance_raises` |
+| Расчёт энергии при отрицательной дистанции | 3.4.3 | `test_calculate_energy_negative_distance_raises` |
 | Расчёт энергии не меняет состояние | 3.4.3 | `test_calculate_energy_state_unchanged` |
 | Заправка увеличивает энергию | 3.4.4 | `test_refuel` |
 | Заправка не превышает 100 | 3.4.4 / 5 | `test_refuel_caps_at_100` |
 | Заправка 1000 при 50 | 3.4.4 / 5 | `test_refuel_large_amount_capped` |
+| Заправка в полёте разрешена | 3.4.4 | `test_refuel_in_flight_allowed` |
 | Неположительная заправка | 3.4.4 | `test_refuel_invalid_amount_raises` |
 | Статус содержит все ключи | 3.4.5 | `test_get_status_keys` |
 | Статус возвращает копию | 3.4.5 | `test_get_status_returns_copy` |
@@ -387,5 +416,3 @@ CrazyVehicleError
 - Что делать, если `move` вызывается дважды подряд?
 - Должен ли транспорт автоматически приземляться после `move`?
 - Считается ли крыша отдельным режимом или подрежимом полёта?
-- Должен ли транспорт автоматически приземляться при `energy == 0`?
-- Что происходит, если `refuel` вызывается во время полёта?
